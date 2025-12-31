@@ -1,0 +1,118 @@
+name: Download YouTube Transcripts
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_type:
+        description: 'Source type'
+        required: true
+        type: choice
+        options:
+          - channel
+          - playlist
+          - videos
+        default: 'channel'
+
+      source_value:
+        description: 'Channel URL/@handle/ID, Playlist URL/ID, or comma-separated Video IDs/URLs'
+        required: true
+        type: string
+
+      include_timestamps:
+        description: 'Include timestamps in transcripts'
+        required: false
+        type: boolean
+        default: false
+
+      languages:
+        description: 'Preferred languages (comma-separated, e.g., en,es,fr)'
+        required: false
+        type: string
+        default: 'en'
+
+      create_combined:
+        description: 'Create a combined file with all transcripts'
+        required: false
+        type: boolean
+        default: false
+
+      commit_results:
+        description: 'Commit and push results to repository'
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  download-transcripts:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Download transcripts
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          # Build command based on source type
+          CMD="python download_transcripts.py"
+
+          case "${{ inputs.source_type }}" in
+            channel)
+              CMD="$CMD --channel '${{ inputs.source_value }}'"
+              ;;
+            playlist)
+              CMD="$CMD --playlist '${{ inputs.source_value }}'"
+              ;;
+            videos)
+              CMD="$CMD --videos '${{ inputs.source_value }}'"
+              ;;
+          esac
+
+          # Add optional flags
+          if [ "${{ inputs.include_timestamps }}" = "true" ]; then
+            CMD="$CMD --include-timestamps"
+          fi
+
+          if [ "${{ inputs.create_combined }}" = "true" ]; then
+            CMD="$CMD --combined"
+          fi
+
+          CMD="$CMD --languages '${{ inputs.languages }}'"
+
+          # Execute command
+          echo "Executing: $CMD"
+          eval $CMD
+
+      - name: Upload transcripts as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-transcripts-${{ github.run_number }}
+          path: transcripts/
+          retention-days: 30
+
+      - name: Commit and push results
+        if: ${{ inputs.commit_results }}
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+
+          git add transcripts/
+
+          # Check if there are changes to commit
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Add YouTube transcripts from ${{ inputs.source_type }}: ${{ inputs.source_value }}"
+            git push
+          fi
